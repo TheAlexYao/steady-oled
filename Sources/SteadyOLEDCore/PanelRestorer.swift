@@ -43,6 +43,8 @@ public enum PanelRestorer {
     public static let settleTime: TimeInterval = 0.35
     /// How far above the original brightness the panel may read and still count as down.
     public static let brightnessTolerance: Float = 0.02
+    /// Readings up to this count as a panel that is off.
+    public static let offThreshold: Float = 0.005
 
     public struct Lowered: Sendable {
         /// The panel was already there, or the write was accepted. Not proof that it moved.
@@ -65,6 +67,14 @@ public enum PanelRestorer {
         return current <= snapshot.originalHardwareBrightness + brightnessTolerance
     }
 
+    /// True if the panel is still off although it was not off before activation. A write that is accepted
+    /// but does nothing would otherwise leave the user with a black screen.
+    static func isStuckOff(_ hardware: PanelHardware, display: UInt32, snapshot: RecoverySnapshot) -> Bool {
+        guard snapshot.originalHardwareBrightness > offThreshold,
+              let current = hardware.brightness(of: display) else { return false }
+        return current <= offThreshold
+    }
+
     /// Step 2, after settling: overlays, color table, Auto-Brightness, then dithering. Changes nothing
     /// unless the panel is confirmed to be down.
     public static func releaseSoftware(_ hardware: PanelHardware, display: UInt32, snapshot: RecoverySnapshot,
@@ -76,7 +86,7 @@ public enum PanelRestorer {
             outcome.dimmingReleased = false
             return outcome
         }
-        outcome.brightness = lowered.accepted
+        outcome.brightness = lowered.accepted && !isStuckOff(hardware, display: display, snapshot: snapshot)
         hideOverlays()
         if sameBoot { outcome.gamma = releaseGamma(hardware, display: display, snapshot: snapshot) }
         if let original = snapshot.originalAutoBrightness, hardware.autoBrightness(of: display) != original {

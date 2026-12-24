@@ -7,7 +7,7 @@ enum DimmingMode: String, CaseIterable {
 }
 
 enum DimmerState: Equatable {
-    /// Panel held at 100%, software dimming verified.
+    /// Panel held at 100%, software dimming verified. Or held at 0% while the level is off.
     case active
     case paused
     /// The built-in display is closed, asleep, mirrored or belongs to another user session.
@@ -20,7 +20,11 @@ enum DimmerState: Equatable {
     case unavailable
 }
 
-enum PanelDrive { case held, raising, stock }
+enum PanelDrive {
+    case held, raising, stock
+    /// Held at 0%, so the panel gives off no light. The Mac and everything on it keep running.
+    case off
+}
 
 enum AutoBrightnessStatus { case unknown, unsupported, off, on, suspended, failed }
 
@@ -36,6 +40,9 @@ struct Notice: Equatable, Identifiable {
 /// Two rules shape this class. Originals are captured once, before anything changes, and kept until
 /// they are fully restored. And the panel is only ever bright while software dimming is in place:
 /// dim first and raise second, lower first and release second.
+///
+/// The one exception to 100% is `BrightnessLevel.off`, which only the brightness keys can reach. It
+/// lasts only while the display is held and the keys are captured, so there is always a way back.
 ///
 /// Transitions are async. Each one takes a new `epoch`; when a later event starts another, the older
 /// one stops at its next suspension point. Sleep, logout and signals use the blocking `releaseNow()`.
@@ -71,11 +78,17 @@ final class DimmerController: ObservableObject {
     private let defaults: UserDefaults
     private let pause: @MainActor (TimeInterval) async -> Void
     private let settle: (TimeInterval) -> Void
-    private let tap = EventTap()
+    private let keys: BrightnessKeyCapture
 
     // Activation
     private(set) var snapshot: RecoverySnapshot?
-    private(set) var engagedDisplay: UInt32? { didSet { tap.capturing = engagedDisplay != nil } }
+    private(set) var engagedDisplay: UInt32? {
+        didSet {
+            keys.capturing = engagedDisplay != nil
+            // The keys go back to macOS here, so the next activation has to start with a visible picture.
+            if engagedDisplay == nil, isOff { level = BrightnessLevel.minimum }
+        }
+    }
     private var epoch = 0
     private var runningTransition: Int?
     private var restoreAttempts = 0
@@ -89,7 +102,6 @@ final class DimmerController: ObservableObject {
     private var systemAwake = true
     private var sessionActive = true
     private var shuttingDown = false
-    private var isStarted = false
     private var screenLayout = ""
     private var timer: Timer?
     private var activity: NSObjectProtocol?
@@ -110,12 +122,13 @@ final class DimmerController: ObservableObject {
     private static let heldThreshold: Float = 0.995
 
     init(hardware: BuiltinPanel, surfaces: BuiltinSurfaces, recovery: RecoveryGuarding,
-         defaults: UserDefaults = .standard,
+         keys: BrightnessKeyCapture, defaults: UserDefaults = .standard,
          pause: @escaping @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) },
          settle: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         self.hardware = hardware
         self.surfaces = surfaces
         self.recovery = recovery
+        self.keys = keys
         self.defaults = defaults
         self.pause = pause
         self.settle = settle
@@ -125,18 +138,17 @@ final class DimmerController: ObservableObject {
         shadowDetail = min(1, max(0, defaults.object(forKey: "shadowDetail") as? Double ?? 1))
         suspendsAutoBrightness = defaults.object(forKey: "suspendsAutoBrightness") as? Bool ?? true
         disablesDither = defaults.bool(forKey: "disablesDither")
+        keys.onStep = { [weak self] direction, fine in self?.keyStep(direction: direction, fine: fine) }
     }
 
     // MARK: - Lifecycle
 
     func start() {
-        isStarted = true
         // Without this, App Nap would stretch the checks below once nothing is on screen.
         activity = ProcessInfo.processInfo.beginActivity(options: .userInitiatedAllowingIdleSystemSleep,
                                                          reason: "Holding the built-in display steady")
         screenLayout = Self.currentScreenLayout()
         observeSystem()
-        tap.onStep = { [weak self] direction, fine in self?.keyStep(direction: direction, fine: fine) }
         syncKeyCapture()
         refreshLoginItem()
         reconcile()
@@ -161,7 +173,7 @@ final class DimmerController: ObservableObject {
         timer?.invalidate()
         releaseNow()
         if snapshot != nil { recovery.abandon() }
-        tap.remove()
+        keys.remove()
     }
 
     func observeSystem() {
@@ -245,13 +257,20 @@ final class DimmerController: ObservableObject {
         reconcile()
     }
 
-    func setLevel(_ newLevel: Double) {
-        let clamped = BrightnessLevel.clamp(newLevel)
-        guard clamped != level else { return }
-        level = clamped
+    /// For the dial. Never turns the panel off, and turns it back on if it was.
+    func setLevel(_ newLevel: Double) { apply(BrightnessLevel.clamp(newLevel)) }
+
+    private var isOff: Bool { level <= BrightnessLevel.off }
+
+    private func apply(_ newLevel: Double) {
+        guard newLevel != level else { return }
+        let wasOff = isOff
+        level = newLevel
         hasSavedLevel = true
-        defaults.set(clamped, forKey: "level")
-        refreshDimming()
+        defaults.set(max(BrightnessLevel.minimum, newLevel), forKey: "level")     // a launch is never black
+        // Coming back from off, the dimming for the new level has to be in place before the panel is.
+        guard refreshDimming(), let display = engagedDisplay else { return }
+        if isOff { turnPanelOff(display) } else if wasOff { turnPanelOn(display) }
     }
 
     func setMode(_ newMode: DimmingMode) {
@@ -293,7 +312,7 @@ final class DimmerController: ObservableObject {
         }
     }
 
-    func requestKeyAccess() { tap.requestPermission() }
+    func requestKeyAccess() { keys.requestPermission() }
 
     func openDisplaySettings() {
         if let url = URL(string: "x-apple.systempreferences:com.apple.Displays-Settings.extension") {
@@ -303,8 +322,26 @@ final class DimmerController: ObservableObject {
 
     private func keyStep(direction: Int, fine: Bool) {
         guard engagedDisplay != nil else { return }
-        setLevel(BrightnessLevel.step(from: level, direction: direction, fine: fine))
+        apply(BrightnessLevel.step(from: level, direction: direction, fine: fine, allowOff: keyCapture))
         onKeyStep?()
+    }
+
+    /// The software dimming stays at its lowest setting meanwhile, so nothing can light up brightly.
+    private func turnPanelOff(_ display: UInt32) {
+        guard hardware.setBrightness(0, of: display) else {
+            level = BrightnessLevel.minimum      // still held at 100% and dimmed to this level
+            return
+        }
+        set(\.panelDrive, .off)
+    }
+
+    /// Only called with the software dimming in place. If the panel needs longer, `monitor` follows up.
+    private func turnPanelOn(_ display: UInt32) {
+        set(\.panelDrive, .raising)
+        guard hardware.setBrightness(1, of: display) else {
+            return stopHolding(.unavailable, "macOS refused to change the panel brightness.")
+        }
+        if let now = hardware.brightness(of: display), now >= Self.heldThreshold { set(\.panelDrive, .held) }
     }
 
     // MARK: - Transitions
@@ -603,17 +640,22 @@ final class DimmerController: ObservableObject {
     /// Checks that everything is still the way it was left. Drift is corrected a few times, and then
     /// reported instead of fought.
     private func monitor(_ display: UInt32) {
+        // Without the keys there would be no obvious way back from a black screen.
+        if isOff, !keyCapture { return apply(BrightnessLevel.minimum) }
         holdAutoBrightness(on: display)
 
         guard let brightness = hardware.brightness(of: display) else {
             return stopHolding(.unavailable, "The panel brightness can no longer be read.")
         }
-        if brightness < Self.heldThreshold {
-            set(\.panelDrive, .raising)
-            guard pinBudget.consume(at: now), hardware.setBrightness(1, of: display) else {
+        let isWhereItBelongs = isOff ? brightness <= PanelRestorer.offThreshold : brightness >= Self.heldThreshold
+        if !isWhereItBelongs {
+            set(\.panelDrive, isOff ? .off : .raising)
+            guard pinBudget.consume(at: now), hardware.setBrightness(isOff ? 0 : 1, of: display) else {
                 return stopHolding(.conflict, "The panel brightness keeps being changed. Common causes are Auto-Brightness, "
                     + "the Control Center slider, or brightness keys without key capture.")
             }
+        } else if isOff {
+            set(\.panelDrive, .off)
         } else {
             set(\.panelDrive, .held)
             measureWhite(display)
@@ -667,15 +709,20 @@ final class DimmerController: ObservableObject {
 
     /// White level the current mode really delivers, including the overlay's opacity cap.
     var estimatedNits: Double {
-        (mode == .overlay || meshFellBack || gammaConflict ? target.overlayFraction : target.fraction) * maxNits
+        if isOff { return 0 }
+        return (mode == .overlay || meshFellBack || gammaConflict ? target.overlayFraction : target.fraction) * maxNits
     }
 
-    private func refreshDimming() {
-        guard let display = engagedDisplay else { return }
+    /// True if the display is held and its dimming is in place.
+    @discardableResult
+    private func refreshDimming() -> Bool {
+        guard let display = engagedDisplay else { return false }
         guard applyDimming(on: display) else {
-            return stopHolding(.unavailable, "Software dimming could not be applied.")
+            stopHolding(.unavailable, "Software dimming could not be applied.")
+            return false
         }
         publishEngagedState()
+        return true
     }
 
     /// Puts the current mode in place before removing the previous one, so switching never flashes.
@@ -789,9 +836,8 @@ final class DimmerController: ObservableObject {
     // MARK: - Key capture and login item
 
     private func syncKeyCapture() {
-        guard isStarted else { return }
-        tap.syncWithPermission()
-        set(\.keyCapture, tap.isInstalled)
+        keys.syncWithPermission()
+        set(\.keyCapture, keys.isInstalled)
     }
 
     func refreshLoginItem() {

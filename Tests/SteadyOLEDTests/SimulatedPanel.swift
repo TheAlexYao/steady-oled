@@ -10,6 +10,7 @@ final class World {
     let panel = FakePanel()
     lazy var surfaces = FakeSurfaces(panel)
     let recovery: FakeRecovery
+    let keys = FakeKeys()
     let defaults: UserDefaults
     private let suite = "steadyoled-tests-\(UUID().uuidString)"
 
@@ -22,7 +23,7 @@ final class World {
     func cleanUp() { defaults.removePersistentDomain(forName: suite) }
 
     func makeController(pause: (@MainActor (TimeInterval) async -> Void)? = nil) -> DimmerController {
-        DimmerController(hardware: panel, surfaces: surfaces, recovery: recovery, defaults: defaults,
+        DimmerController(hardware: panel, surfaces: surfaces, recovery: recovery, keys: keys, defaults: defaults,
                          pause: pause ?? { [panel] seconds in panel.log.append("wait \(seconds)"); await Task.yield() },
                          settle: { [panel] seconds in panel.log.append("wait \(seconds)") })
     }
@@ -137,6 +138,21 @@ final class FakeSurfaces: BuiltinSurfaces {
     }
 
     func rotateMeshIfDue() {}
+}
+
+/// Stands in for the event tap. `granted` is the Accessibility permission.
+@MainActor
+final class FakeKeys: BrightnessKeyCapture {
+    var granted = false
+    var onStep: ((Int, Bool) -> Void)?
+    var capturing = false
+    private(set) var isInstalled = false
+
+    func syncWithPermission() { isInstalled = granted }
+    func requestPermission() {}
+    func remove() { isInstalled = false }
+    /// Like the real tap, only delivers a key that it is allowed to take.
+    func press(_ direction: Int) { if isInstalled, capturing { onStep?(direction, false) } }
 }
 
 @MainActor

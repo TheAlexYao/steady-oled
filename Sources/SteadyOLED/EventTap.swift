@@ -2,12 +2,24 @@ import AppKit
 import ApplicationServices
 import SteadyOLEDCore
 
+@MainActor
+protocol BrightnessKeyCapture: AnyObject {
+    /// Called on the main queue, outside the tap callback.
+    var onStep: ((_ direction: Int, _ fine: Bool) -> Void)? { get set }
+    /// Keys are only taken while the panel is being held. Otherwise macOS keeps them.
+    var capturing: Bool { get set }
+    var isInstalled: Bool { get }
+    /// Follows the Accessibility permission without ever prompting for it.
+    func syncWithPermission()
+    /// Only called from the GRANT ACCESS button.
+    func requestPermission()
+    func remove()
+}
+
 /// Intercepts the brightness keys so they move the software dimming instead of the panel.
 @MainActor
-final class EventTap {
-    /// Called on the main queue, outside the tap callback.
+final class EventTap: BrightnessKeyCapture {
     var onStep: ((_ direction: Int, _ fine: Bool) -> Void)?
-    /// Keys are only taken while the panel is being held. Otherwise macOS keeps them.
     var capturing = false
 
     private var port: CFMachPort?
@@ -15,12 +27,10 @@ final class EventTap {
 
     var isInstalled: Bool { port != nil }
 
-    /// Follows the Accessibility permission without ever prompting for it.
     func syncWithPermission() {
         if AXIsProcessTrusted() { install() } else { remove() }
     }
 
-    /// Only called from the GRANT ACCESS button.
     func requestPermission() {
         // The value of kAXTrustedCheckOptionPrompt, which is not concurrency-safe to reference.
         _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)

@@ -11,7 +11,7 @@ enum Icons {
             arc(centre: centre, radius: 6.5, from: 0, to: 1, width: 2).stroke()
             NSColor.black.set()
             if isHolding {
-                arc(centre: centre, radius: 6.5, from: 0, to: level, width: 2).stroke()
+                if level > 0 { arc(centre: centre, radius: 6.5, from: 0, to: level, width: 2).stroke() }
                 NSBezierPath(ovalIn: NSRect(x: centre.x - 2, y: centre.y - 2, width: 4, height: 4)).fill()
             } else {
                 for x in [-2.0, 1.0] {

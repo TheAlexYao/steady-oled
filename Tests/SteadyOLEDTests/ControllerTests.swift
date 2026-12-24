@@ -530,6 +530,166 @@ final class ControllerTests: XCTestCase {
         XCTAssertNil(controller.autoBrightnessNotice)
     }
 
+    // MARK: Off
+
+    /// Engaged at the lowest step with the brightness keys, then one more press down.
+    private func turnedOff(mode: DimmingMode = .gamma) async -> DimmerController {
+        world.defaults.set(mode.rawValue, forKey: "mode")
+        world.defaults.set(BrightnessLevel.minimum, forKey: "level")
+        world.keys.granted = true
+        let controller = await engaged()
+        controller.tick()                                  // notices the permission
+        panel.log = []
+        world.keys.press(-1)
+        XCTAssertEqual(controller.level, 0)
+        XCTAssertEqual(panel.level, 0, "\(panel.log)")
+        XCTAssertEqual(controller.panelDrive, .off)
+        return controller
+    }
+
+    func testKeyTurnsThePanelOffAndNothingRaisesIt() async {
+        for mode in DimmingMode.allCases {
+            let controller = await turnedOff(mode: mode)
+            XCTAssertEqual(panel.log, ["panel 0.0"], "the software dimming has to stay as it is")
+            XCTAssertEqual(controller.estimatedNits, 0)
+            for _ in 0..<20 { controller.tick() }
+            world.keys.press(-1)
+            XCTAssertEqual(panel.log, ["panel 0.0"])
+            XCTAssertEqual(controller.state, .active)
+            XCTAssertEqual(controller.snapshot?.originalHardwareBrightness, 0.4)
+            XCTAssertEqual(world.recovery.journal?.originalHardwareBrightness, 0.4)
+            controller.togglePause()
+            await wait(for: controller, .paused)
+            assertRestored()
+        }
+    }
+
+    func testOffIsOutOfReachWithoutKeyCaptureOrFromTheDial() async {
+        world.defaults.set(BrightnessLevel.minimum, forKey: "level")
+        let controller = await engaged()
+        controller.tick()
+        world.keys.onStep?(-1, false)                      // even if a stray key got through
+        controller.setLevel(0)
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        XCTAssertEqual(panel.level, 1)
+    }
+
+    func testOffIsNeverSaved() async {
+        let controller = await turnedOff()
+        XCTAssertEqual(world.defaults.double(forKey: "level"), BrightnessLevel.minimum)
+        XCTAssertEqual(world.makeController().level, BrightnessLevel.minimum)
+        world.defaults.set(0.0, forKey: "level")
+        XCTAssertEqual(world.makeController().level, BrightnessLevel.minimum)
+        controller.shutDown()
+        assertRestored()
+    }
+
+    func testKeyUpAndDialBringThePanelBackAfterTheDimming() async {
+        let controller = await turnedOff()
+        panel.log = []
+        world.keys.press(1)
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        XCTAssertEqual(panel.log, ["panel 1.0"], "the dimming for this level was never taken out")
+        XCTAssertTrue(panel.isDimmed)
+        XCTAssertEqual(controller.panelDrive, .held)
+
+        world.keys.press(-1)
+        panel.log = []
+        controller.setLevel(0.5)
+        XCTAssertEqual(panel.log, ["journal updated", "gamma dimmed", "panel 1.0"])
+        XCTAssertEqual(controller.panelDrive, .held)
+
+        // Another app cleared the color table in the dark. It is dimmed again before the panel comes up.
+        for _ in 0..<8 { world.keys.press(-1) }
+        XCTAssertEqual(controller.level, 0)
+        panel.tables = panel.baseline
+        panel.log = []
+        world.keys.press(1)
+        XCTAssertEqual(panel.log, ["gamma dimmed", "panel 1.0"])
+    }
+
+    func testPanelIsNotRaisedIfTheDimmingIsGone() async {
+        let controller = await turnedOff(mode: .overlay)
+        world.surfaces.screenExists = false
+        panel.log = []
+        world.keys.press(1)
+        await wait(for: controller, .unavailable)
+        XCTAssertFalse(panel.log.contains("panel 1.0"), "\(panel.log)")
+        assertRestored()
+    }
+
+    func testLosingKeyCaptureWhileOffBringsThePictureBack() async {
+        let controller = await turnedOff()
+        world.keys.granted = false
+        controller.tick()
+        XCTAssertFalse(controller.keyCapture)
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        XCTAssertEqual(panel.level, 1)
+        XCTAssertTrue(panel.isDimmed)
+        XCTAssertEqual(controller.panelDrive, .held)
+    }
+
+    func testEveryHandBackWhileOffEndsVisible() async {
+        let controller = await turnedOff()
+        controller.systemWillSleep()
+        assertRestored()
+        controller.systemDidWake()
+        await wait(for: controller, .active)
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        XCTAssertEqual(panel.level, 1)
+
+        world.keys.press(-1)
+        XCTAssertEqual(panel.level, 0)
+        panel.currentStatus = .absent
+        controller.tick()
+        await wait(for: controller, .waitingForDisplay)
+        panel.currentStatus = .ready(1)
+        controller.tick()
+        await wait(for: controller, .active)
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        XCTAssertEqual(panel.level, 1)
+        XCTAssertEqual(controller.snapshot?.originalHardwareBrightness, 0.4)
+    }
+
+    func testPanelLitBySomethingElseGoesDarkAgainAndThenIsHandedBack() async {
+        let controller = await turnedOff()
+        for _ in 0..<4 {
+            panel.level = 0.3
+            controller.tick()
+            XCTAssertEqual(panel.level, 0)
+        }
+        panel.level = 0.3
+        controller.tick()
+        await wait(for: controller, .conflict)
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        assertRestored()
+    }
+
+    func testRefusedWritesNeverStrandABlackScreen() async {
+        world.defaults.set(BrightnessLevel.minimum, forKey: "level")
+        world.keys.granted = true
+        let controller = await engaged()
+        controller.tick()
+        panel.acceptsBrightness = false
+        world.keys.press(-1)                               // cannot go dark: stays as it was
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        XCTAssertEqual(controller.state, .active)
+        XCTAssertEqual(controller.panelDrive, .held)
+
+        panel.acceptsBrightness = true
+        world.keys.press(-1)
+        XCTAssertEqual(panel.level, 0)
+        panel.ignoresBrightness = true                     // cannot come back: not called restored
+        controller.togglePause()
+        await settleTasks()
+        XCTAssertEqual(controller.state, .restoring)
+        XCTAssertNotNil(world.recovery.journal)
+        panel.ignoresBrightness = false
+        controller.tick()
+        await wait(for: controller, .paused)
+        assertRestored()
+    }
+
     // MARK: Modes and toggles
 
     func testSwitchingModesNeverFlashes() async {

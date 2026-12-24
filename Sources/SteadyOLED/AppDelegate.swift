@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import SteadyOLEDCore
 import SwiftUI
 
 @MainActor
@@ -14,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bridge = DisplayBridge()
         controller = DimmerController(hardware: bridge,
                                       surfaces: ScreenSurfaces(panelPixelSize: { bridge.panelPixelSize() }),
-                                      recovery: RecoveryGuard())
+                                      recovery: RecoveryGuard(), keys: EventTap())
         super.init()
     }
 
@@ -44,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func updateStatusItem() {
         let isHolding = controller.state == .active || (controller.state == .conflict && controller.panelDrive != .stock)
         statusItem.button?.image = Icons.menuBarGauge(level: controller.level, isHolding: isHolding)
-        let detail = isHolding ? "\(Format.percent(controller.level)), about \(Format.nits(controller.estimatedNits)) nits"
+        let detail = isHolding ? "\(Format.level(controller.level)), about \(Format.nits(controller.estimatedNits)) nits"
                                : controller.state.label.lowercased()
         statusItem.button?.toolTip = "SteadyOLED: \(detail)"
         statusItem.button?.setAccessibilityLabel("SteadyOLED: \(detail)")
@@ -52,7 +53,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func showHUD() {
         guard let display = controller.engagedDisplay else { return }
-        hud.show(level: controller.level, label: "\(Format.nits(controller.estimatedNits)) NITS", on: display)
+        let isOff = controller.level <= BrightnessLevel.off
+        hud.show(level: controller.level, label: isOff ? "OFF" : "\(Format.nits(controller.estimatedNits)) NITS", on: display)
     }
 
     @objc private func togglePopover(_ sender: Any?) {

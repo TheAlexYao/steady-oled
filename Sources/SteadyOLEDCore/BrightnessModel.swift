@@ -73,10 +73,13 @@ public struct BrightnessCurve: Equatable, Sendable {
     }
 }
 
-/// The user-facing 0...1 dial position. It can never reach a black screen.
+/// The user-facing 0...1 dial position. The dial and saved settings can never reach a black screen.
+/// Only the brightness keys can, and only while the app is sure to receive the key that undoes it.
 public enum BrightnessLevel {
     public static let keySteps = 16.0
     public static let minimum = 1.0 / keySteps
+    /// The built-in panel is fully dark. Never saved and never produced by `clamp`.
+    public static let off = 0.0
 
     public static func clamp(_ level: Double) -> Double {
         guard level.isFinite else { return minimum }
@@ -84,7 +87,10 @@ public enum BrightnessLevel {
     }
 
     /// One brightness key press: 16 steps, or quarter steps with Option+Shift. Snaps to the grid.
-    public static func step(from level: Double, direction: Int, fine: Bool) -> Double {
+    /// With `allowOff`, one more press down from the minimum is off. Up from off is always the minimum.
+    public static func step(from level: Double, direction: Int, fine: Bool, allowOff: Bool = false) -> Double {
+        if level <= off { return allowOff && direction <= 0 ? off : minimum }
+        if allowOff, direction < 0, level <= minimum { return off }
         let grid = keySteps * 4
         return clamp(((level * grid).rounded() + Double(direction.signum()) * (fine ? 1 : 4)) / grid)
     }

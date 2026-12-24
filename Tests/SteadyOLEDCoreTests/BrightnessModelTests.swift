@@ -56,6 +56,26 @@ final class BrightnessModelTests: XCTestCase {
         XCTAssertEqual(BrightnessLevel.step(from: 1, direction: 1, fine: false), 1)
     }
 
+    func testOnlyKeysThatMayTurnThePanelOffReachZero() {
+        let minimum = BrightnessLevel.minimum
+        for fine in [false, true] {
+            func step(_ level: Double, _ direction: Int, allowOff: Bool) -> Double {
+                BrightnessLevel.step(from: level, direction: direction, fine: fine, allowOff: allowOff)
+            }
+            XCTAssertEqual(step(minimum, -1, allowOff: true), 0)
+            XCTAssertEqual(step(0, -1, allowOff: true), 0)
+            XCTAssertEqual(step(0, 1, allowOff: true), minimum)
+            XCTAssertEqual(step(minimum, -1, allowOff: false), minimum)
+            XCTAssertEqual(step(0, 1, allowOff: false), minimum)
+            XCTAssertEqual(step(0, -1, allowOff: false), minimum)
+        }
+        // From between two steps it stops at the minimum first.
+        XCTAssertEqual(BrightnessLevel.step(from: 5.0 / 64, direction: -1, fine: false, allowOff: true), minimum)
+        var level = 1.0
+        for _ in 0..<15 { level = BrightnessLevel.step(from: level, direction: -1, fine: false, allowOff: true) }
+        XCTAssertEqual(level, minimum)
+    }
+
     func testDimTargetKeepsAVisibleFloorAndCapsTheOverlay() {
         for maximum in [600.0, 1200, 100_000] {
             let lowest = DimTarget(level: 0, curve: curve, maxNits: maximum)

@@ -19,7 +19,8 @@ enum Theme {
 
 enum Format {
     static func percent(_ level: Double) -> String { "\(Int((level * 100).rounded()))%" }
-    static func nits(_ value: Double) -> String { String(format: value < 10 ? "%.1f" : "%.0f", value) }
+    static func level(_ level: Double) -> String { level <= BrightnessLevel.off ? "OFF" : percent(level) }
+    static func nits(_ value: Double) -> String { value <= 0 ? "0" : String(format: value < 10 ? "%.1f" : "%.0f", value) }
 }
 
 extension DimmerState {
@@ -119,16 +120,18 @@ struct BrightnessDial: View {
     var body: some View {
         ZStack {
             arc(to: 1).stroke(Theme.line, style: strokeStyle)
-            arc(to: level).stroke(
-                AngularGradient(colors: [Theme.good, Theme.accent], center: .center,
-                                startAngle: .degrees(DialMath.angle(for: 0)), endAngle: .degrees(DialMath.angle(for: 1))),
-                style: strokeStyle)
+            if level > BrightnessLevel.off {
+                arc(to: level).stroke(
+                    AngularGradient(colors: [Theme.good, Theme.accent], center: .center,
+                                    startAngle: .degrees(DialMath.angle(for: 0)), endAngle: .degrees(DialMath.angle(for: 1))),
+                    style: strokeStyle)
+            }
             Circle().fill(Theme.text)
                 .frame(width: stroke + 7, height: stroke + 7)
                 .overlay(Circle().stroke(Theme.background, lineWidth: 3))
                 .offset(knobOffset)
             VStack(spacing: 2) {
-                Text(Format.percent(level)).font(Theme.mono(36, .light)).foregroundColor(Theme.text)
+                Text(Format.level(level)).font(Theme.mono(36, .light)).foregroundColor(Theme.text)
                 HStack(spacing: 5) {
                     Text(nits).font(Theme.mono(12, .semibold)).foregroundColor(Theme.good)
                     Tag("EST. NITS")
@@ -149,7 +152,7 @@ struct BrightnessDial: View {
         .disabled(!isEnabled)
         .accessibilityElement()
         .accessibilityLabel("Brightness")
-        .accessibilityValue("\(Format.percent(level)), about \(nits) nits")
+        .accessibilityValue("\(Format.level(level)), about \(nits) nits")
         .accessibilityAdjustableAction { direction in
             onChange(BrightnessLevel.step(from: level, direction: direction == .increment ? 1 : -1, fine: false))
         }
@@ -342,7 +345,7 @@ struct PanelView: View {
 
     private var displayStatus: (text: String, color: Color) {
         switch controller.state {
-        case .active: return ("DIMMED IN SOFTWARE", Theme.good)
+        case .active: return (controller.panelDrive == .off ? "BLACKOUT" : "DIMMED IN SOFTWARE", Theme.good)
         case .waitingForDisplay: return ("WAITING", Theme.secondary)
         case .restoring: return ("RESTORING", Theme.secondary)
         case .paused: return ("STOCK", Theme.secondary)
@@ -355,6 +358,7 @@ struct PanelView: View {
         switch controller.panelDrive {
         case .held: return ("HELD AT 100%", Theme.good)
         case .raising: return ("RAISING", Theme.warning)
+        case .off: return ("OFF (0 NITS)", Theme.good)
         case .stock: return ("MACOS CONTROL", Theme.secondary)
         }
     }
