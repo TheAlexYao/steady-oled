@@ -62,4 +62,4 @@ SteadyOLED uses Apple's private `DisplayServices` framework and an undocumented 
 
 ## Credit
 
-Derived in part from [SteadyDim](https://github.com/pjc-dev/steadydim) by pjc-dev, which found this approach and supplied the brightness model, the mesh patterns and the look of the panel. MIT licensed. See [LICENSE](LICENSE).
+Derived in part from [SteadyDim](https://github.com/pjc-dev/steadydim) by pjc-dev, which found this approach and supplied the brightness model, the mesh patterns and the look of the panel. MIT licensed. See [LICENSE](LICENSE). Maintained by [Alex Yao](https://www.alexyao.me).
