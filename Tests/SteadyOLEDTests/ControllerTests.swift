@@ -325,6 +325,62 @@ final class ControllerTests: XCTestCase {
         await wait(for: controller, .active)
     }
 
+    func testSleepDisplaysReleasesFirstAndWakingEngagesAgain() async {
+        let controller = await engaged()
+        controller.onSleepDisplays = { [panel] in panel.log.append("popover closed") }
+        panel.log = []
+        controller.sleepDisplays()
+        XCTAssertEqual(panel.log, ["popover closed", "panel 0.4", "wait 0.35", "gamma baseline", "auto true",
+                                   "disarmed", "displays sleep"])
+        assertRestored()
+        XCTAssertTrue(controller.wantsActive, "this is not a pause")
+
+        for _ in 0..<5 { controller.tick(); await settleTasks() }
+        XCTAssertEqual(panel.level, 0.4, "it must not come back up before the displays are off")
+        XCTAssertEqual(controller.state, .waitingForDisplay)
+
+        controller.systemWillSleep()                       // what the screens notifications call
+        controller.systemDidWake()
+        await wait(for: controller, .active)
+        XCTAssertEqual(panel.level, 1)
+        XCTAssertTrue(controller.wantsActive)
+    }
+
+    func testSleepDisplaysHoldsAgainIfTheyNeverWentOff() async {
+        let controller = await engaged()
+        controller.displaySleepGrace = 0
+        controller.sleepDisplays()
+        assertRestored()
+        controller.tick()
+        await wait(for: controller, .active)
+    }
+
+    func testSleepDisplaysWhilePausedStaysPaused() async {
+        let controller = await engaged()
+        controller.togglePause()
+        await wait(for: controller, .paused)
+        panel.log = []
+        controller.sleepDisplays()
+        XCTAssertEqual(panel.log, ["displays sleep"])
+        controller.systemWillSleep()
+        controller.systemDidWake()
+        await settleTasks()
+        XCTAssertEqual(controller.state, .paused)
+        assertRestored()
+    }
+
+    func testSleepDisplaysWhileOffWakesVisible() async {
+        let controller = await turnedOff()
+        controller.sleepDisplays()
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        assertRestored()
+        controller.systemWillSleep()
+        controller.systemDidWake()
+        await wait(for: controller, .active)
+        XCTAssertEqual(controller.level, BrightnessLevel.minimum)
+        XCTAssertEqual(panel.level, 1)
+    }
+
     func testSleepingDisplayIsReleasedInOrderOrStaysCovered() async {
         world.defaults.set("overlay", forKey: "mode")
         let controller = await engaged()

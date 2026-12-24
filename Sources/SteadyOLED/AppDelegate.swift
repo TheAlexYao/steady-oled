@@ -15,7 +15,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let bridge = DisplayBridge()
         controller = DimmerController(hardware: bridge,
                                       surfaces: ScreenSurfaces(panelPixelSize: { bridge.panelPixelSize() }),
-                                      recovery: RecoveryGuard(), keys: EventTap())
+                                      recovery: RecoveryGuard(), keys: EventTap(),
+                                      requestDisplaySleep: DisplaySleep.request)
         super.init()
     }
 
@@ -30,6 +31,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         popover.contentViewController = hosting
 
         controller.onKeyStep = { [weak self] in self?.showHUD() }
+        controller.onSleepDisplays = { [weak self] in self?.closePopoverNow() }
         // objectWillChange fires before the values change, so read them on the next pass.
         controller.objectWillChange.receive(on: DispatchQueue.main)
             .sink { [weak self] in MainActor.assumeIsolated { self?.updateStatusItem() } }
@@ -55,6 +57,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let display = controller.engagedDisplay else { return }
         let isOff = controller.level <= BrightnessLevel.off
         hud.show(level: controller.level, label: isOff ? "OFF" : "\(Format.nits(controller.estimatedNits)) NITS", on: display)
+    }
+
+    /// Without the fade, which would freeze halfway while the panel is handed back.
+    private func closePopoverNow() {
+        popover.animates = false
+        popover.close()
+        popover.animates = true
     }
 
     @objc private func togglePopover(_ sender: Any?) {

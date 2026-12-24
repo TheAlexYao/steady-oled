@@ -35,6 +35,8 @@ To use the brightness keys, open the panel and press **GRANT ACCESS**. The app n
 
 **Full blackout:** with the brightness keys enabled, press `F1` once more at the lowest step to turn the built-in panel `OFF` (0%). It gives off no light while the Mac, external displays and any running agents carry on, which suits dark rooms and overnight runs. `F2` brings the picture back at the lowest step. The dial, Pause and Quit bring it back too. The energy settings still decide when the Mac sleeps.
 
+**Sleep Displays:** the button in the panel turns all displays off while the Mac stays awake on AC power (your energy settings still apply). Move the mouse or press a key to wake them, and SteadyOLED picks up where it left off.
+
 The app is signed ad hoc, so macOS may forget the Accessibility permission after an update. If the keys stop working, remove SteadyOLED under Privacy & Security > Accessibility and add it again.
 
 ## What it changes, and how it puts it back

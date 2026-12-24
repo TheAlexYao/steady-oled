@@ -384,13 +384,17 @@ struct PanelView: View {
                 .help("Stops the display pipeline alternating between nearby shades. May add banding.")
             toggle("LAUNCH AT LOGIN", controller.launchAtLogin, { controller.setLaunchAtLogin($0) })
             if let note = controller.loginNote { message(note, color: Theme.warning) }
+            Button("SLEEP DISPLAYS", action: controller.sleepDisplays)
+                .buttonStyle(LineButton())
+                .help("Turns all displays off. On AC power the Mac stays awake and keeps working, "
+                    + "unless your energy settings say otherwise. Move the mouse or press a key to wake them.")
+                .padding(.top, 3)
             HStack(spacing: 10) {
                 Button(controller.wantsActive ? "PAUSE" : "RESUME", action: controller.togglePause)
                     .buttonStyle(LineButton(filled: !controller.wantsActive))
                 Button("QUIT & RESTORE") { NSApp.terminate(nil) }
                     .buttonStyle(LineButton())
             }
-            .padding(.top, 3)
         }
         .padding(16)
     }

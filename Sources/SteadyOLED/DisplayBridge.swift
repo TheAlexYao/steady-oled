@@ -190,6 +190,28 @@ enum BuiltinScreen {
     }
 }
 
+// MARK: - Display sleep
+
+enum DisplaySleep {
+    /// Turns all displays off in the background. Needs no special rights. The Mac itself keeps running.
+    static func request() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/pmset")
+            process.arguments = ["displaysleepnow"]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            do {
+                try process.run()
+                process.waitUntilExit()
+                if process.terminationStatus != 0 { NSLog("pmset displaysleepnow failed: \(process.terminationStatus)") }
+            } catch {
+                NSLog("pmset could not be started: \(error.localizedDescription)")
+            }
+        }
+    }
+}
+
 // MARK: - CoreBrightness diagnostics
 
 enum BrightnessDiagnostics {

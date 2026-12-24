@@ -70,6 +70,11 @@ final class DimmerController: ObservableObject {
     @Published private(set) var wantsActive = true
 
     var onKeyStep: (() -> Void)?
+    /// Runs before the displays go off, so the open panel is not still there when they come back.
+    var onSleepDisplays: (() -> Void)?
+    /// How long to stay released while macOS turns the displays off. If they never go off, holding
+    /// starts again after this.
+    var displaySleepGrace: TimeInterval = 2
 
     // Collaborators
     private let hardware: BuiltinPanel
@@ -79,6 +84,7 @@ final class DimmerController: ObservableObject {
     private let pause: @MainActor (TimeInterval) async -> Void
     private let settle: (TimeInterval) -> Void
     private let keys: BrightnessKeyCapture
+    private let requestDisplaySleep: @MainActor () -> Void
 
     // Activation
     private(set) var snapshot: RecoverySnapshot?
@@ -102,6 +108,8 @@ final class DimmerController: ObservableObject {
     private var systemAwake = true
     private var sessionActive = true
     private var shuttingDown = false
+    /// Set between asking macOS to turn the displays off and hearing that it did.
+    private var displaySleepDeadline: TimeInterval?
     private var screenLayout = ""
     private var timer: Timer?
     private var activity: NSObjectProtocol?
@@ -123,6 +131,7 @@ final class DimmerController: ObservableObject {
 
     init(hardware: BuiltinPanel, surfaces: BuiltinSurfaces, recovery: RecoveryGuarding,
          keys: BrightnessKeyCapture, defaults: UserDefaults = .standard,
+         requestDisplaySleep: @escaping @MainActor () -> Void,
          pause: @escaping @MainActor (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) },
          settle: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }) {
         self.hardware = hardware
@@ -130,6 +139,7 @@ final class DimmerController: ObservableObject {
         self.recovery = recovery
         self.keys = keys
         self.defaults = defaults
+        self.requestDisplaySleep = requestDisplaySleep
         self.pause = pause
         self.settle = settle
         hasSavedLevel = defaults.object(forKey: "level") != nil
@@ -241,6 +251,7 @@ final class DimmerController: ObservableObject {
         gammaConflict = false
         restoreAttempts = 0
         stopped = nil
+        displaySleepDeadline = nil
     }
 
     // MARK: - User actions
@@ -255,6 +266,16 @@ final class DimmerController: ObservableObject {
         wantsActive = true
         resetBudgets()
         reconcile()
+    }
+
+    /// Turns all displays off and leaves the Mac running. Not a pause: waking them holds the panel again.
+    func sleepDisplays() {
+        guard !shuttingDown else { return }
+        onSleepDisplays?()
+        releaseNow()
+        // The check once a second must not raise the panel again before the displays are off.
+        displaySleepDeadline = now + displaySleepGrace
+        requestDisplaySleep()
     }
 
     /// For the dial. Never turns the panel off, and turns it back on if it was.
@@ -347,8 +368,10 @@ final class DimmerController: ObservableObject {
     // MARK: - Transitions
 
     private var shouldEngage: Bool {
-        wantsActive && systemAwake && sessionActive && !shuttingDown && stopped == nil
+        wantsActive && systemAwake && sessionActive && !shuttingDown && stopped == nil && !isDisplaySleepPending
     }
+
+    private var isDisplaySleepPending: Bool { displaySleepDeadline.map { now < $0 } ?? false }
 
     private typealias Rest = (state: DimmerState, notice: Notice?)
 

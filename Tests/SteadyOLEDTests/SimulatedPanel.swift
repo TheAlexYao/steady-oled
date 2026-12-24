@@ -24,6 +24,7 @@ final class World {
 
     func makeController(pause: (@MainActor (TimeInterval) async -> Void)? = nil) -> DimmerController {
         DimmerController(hardware: panel, surfaces: surfaces, recovery: recovery, keys: keys, defaults: defaults,
+                         requestDisplaySleep: { [panel] in panel.log.append("displays sleep") },
                          pause: pause ?? { [panel] seconds in panel.log.append("wait \(seconds)"); await Task.yield() },
                          settle: { [panel] seconds in panel.log.append("wait \(seconds)") })
     }
